@@ -11,4 +11,6 @@ public interface IProduitService {
     Produit findById(Long id);
 
     List<Produit> findAll();
+
+    void delete(Long id);
 }

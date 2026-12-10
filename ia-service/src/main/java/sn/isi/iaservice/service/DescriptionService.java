@@ -3,6 +3,7 @@ package sn.isi.iaservice.service;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import sn.isi.iaservice.client.ProduitFeignClient;
 import sn.isi.iaservice.dto.DescriptionDTO;
@@ -18,6 +19,7 @@ public class DescriptionService {
     private final ProduitFeignClient produitFeignClient;
     private final DescriptionGateway descriptionGateway;
 
+    @Cacheable(value = "descriptions-produits", key = "#produitId")
     public DescriptionDTO generer(Long produitId) {
         log.info("Génération d'une description pour le produit id={}", produitId);
 

@@ -35,4 +35,9 @@ public class CommandeController {
         log.info("GET /commandes - liste des commandes");
         return commandeServiceImplementation.findAll();
     }
+
+    @GetMapping("/client/{clientId}")
+    public List<Commande> findByClientId(@PathVariable Long clientId) {
+        return commandeServiceImplementation.findByClientId(clientId);
+    }
 }

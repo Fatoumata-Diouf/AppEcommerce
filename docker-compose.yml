@@ -8,40 +8,113 @@ x-spring-common: &spring-common
 
 services:
 
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: vault
+    cap_add:
+      - IPC_LOCK
+    command: [ "server" ]
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./vault/config:/vault/config:ro
+      - vault_data:/vault/file
+    networks:
+      - microservices-net
+
+  vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: vault-agent
+    user: root
+    depends_on:
+      - vault
+    volumes:
+      - ./vault/agent/agent.hcl:/agent/agent.hcl:ro
+      - ./vault/templates:/templates:ro
+      - ./vault/approle:/approle:ro
+      - secrets:/secrets
+    entrypoint: [ "vault" ]
+    command: [ "agent", "-config=/agent/agent.hcl" ]
+    healthcheck:
+      test: [ "CMD-SHELL", "test -f /secrets/postgres_password && test -f /secrets/pgadmin_password && test -f /secrets/grafana_admin_password && test -f /secrets/keycloak.env" ]
+      interval: 3s
+      retries: 20
+    networks:
+      - microservices-net
+
   postgres:
     image: postgres:16
     container_name: postgres
     environment:
       POSTGRES_USER: admin
-      POSTGRES_PASSWORD: passer
+      POSTGRES_PASSWORD_FILE: /secrets/postgres_password
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - secrets:/secrets:ro
+    depends_on:
+      vault-agent:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin"]
+      test: [ "CMD-SHELL", "pg_isready -U admin" ]
       interval: 5s
       timeout: 3s
       retries: 10
     networks:
       - microservices-net
 
+
   pgadmin:
     image: dpage/pgadmin4
     container_name: pgadmin
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@gmail.com
-      PGADMIN_DEFAULT_PASSWORD: passer
+      PGADMIN_DEFAULT_PASSWORD_FILE: /secrets/pgadmin_password
     ports:
       - "5050:80"
     depends_on:
       postgres:
         condition: service_healthy
+      vault-agent:
+        condition: service_healthy
     volumes:
       - pgadmin_data:/var/lib/pgadmin
+      - secrets:/secrets:ro
     networks:
       - microservices-net
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: keycloak
+    entrypoint: [ "/bin/sh", "-c" ]
+    command:
+      - |
+        set -a
+        . /secrets/keycloak.env
+        set +a
+        exec /opt/keycloak/bin/kc.sh start-dev --import-realm --http-port=8180
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "9180:8180"
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    volumes:
+      - ./keycloak/realm-isi-tp.json:/opt/keycloak/data/import/realm-isi-tp.json:ro
+      - secrets:/secrets:ro
+    networks:
+      - microservices-net
+    healthcheck:
+      test: [ "CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q 'UP' <&3" ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
 
   discovery-service:
     <<: *spring-common
@@ -49,7 +122,8 @@ services:
     container_name: discovery-service
     ports:
       - "8761:8761"
-    environment: {}
+    environment:
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8761/"]
       interval: 10s
@@ -68,6 +142,7 @@ services:
         condition: service_healthy
     environment:
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-service:8761/eureka/
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8888/actuator/health"]
       interval: 10s
@@ -86,6 +161,24 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  ia-service:
+    <<: *spring-common
+    build: ./ia-service
+    container_name: ia-service
+    environment:
+      SPRING_CONFIG_IMPORT: configserver:http://config-server:8888
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-service:8761/eureka/
+      SPRING_AI_OLLAMA_BASE_URL: http://ollama:11434
+    depends_on:
+      discovery-service:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
 
   produit-service:
     <<: *spring-common
@@ -97,6 +190,8 @@ services:
       config-server:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   commande-service:
@@ -114,24 +209,142 @@ services:
         condition: service_started
       produit-service:
         condition: service_started
+      redis:
+        condition: service_healthy
 
   gateway-service:
     <<: *spring-common
     build: ./gateway-service
     container_name: gateway-service
     ports:
-      - "8080:8080"
+      - "9080:8080"
     depends_on:
       discovery-service:
         condition: service_healthy
       config-server:
         condition: service_healthy
-      client-service:
+      keycloak:
+        condition: service_healthy
+
+
+  loki:
+    image: grafana/loki:3.5.1
+    container_name: loki
+    command: -config.file=/etc/loki/loki-config.yaml
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/loki-config.yaml:ro
+      - loki_data:/loki
+    networks:
+      - microservices-net
+
+  alloy:
+    image: grafana/alloy:v1.10.2
+    container_name: alloy
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports:
+      - "12345:12345"
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - microservices-net
+    depends_on:
+      - loki
+
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - microservices-net
+
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - secrets:/secrets:ro
+    networks:
+      - microservices-net
+    depends_on:
+      loki:
         condition: service_started
-      produit-service:
-        condition: service_started
-      commande-service:
-        condition: service_started
+      vault-agent:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - microservices-net
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "2m"
+    volumes:
+      - ollama-data:/root/.ollama
+    networks:
+      - microservices-net
+    healthcheck:
+      test: [ "CMD", "ollama", "list" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  ollama-init:
+    image: ollama/ollama
+    container_name: ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: [ "ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:0.5b}" ]
+    restart: "no"
+    networks:
+      - microservices-net
+
+
+
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - microservices-net
 
 
 networks:
@@ -141,3 +354,10 @@ networks:
 volumes:
   postgres_data:
   pgadmin_data:
+  loki_data:
+  alloy_data:
+  grafana_data:
+  secrets:
+  vault_data:
+  prometheus_data:
+  ollama-data:

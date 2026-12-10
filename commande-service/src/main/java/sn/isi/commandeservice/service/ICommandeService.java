@@ -12,4 +12,6 @@ public interface ICommandeService {
     CommandeDTO findById(Long id);
 
     List<Commande> findAll();
+
+    List<Commande> findByClientId(Long clientId);
 }

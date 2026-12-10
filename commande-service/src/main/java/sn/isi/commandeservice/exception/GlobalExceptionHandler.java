@@ -74,4 +74,10 @@ public class GlobalExceptionHandler {
                 "Corps de la requête invalide ou mal formé", LocalDateTime.now());
         return ResponseEntity.badRequest().body(body);
     }
+
+    @ExceptionHandler(ServiceIndisponibleException.class)
+    public ResponseEntity<Map<String, String>> handleServiceIndisponible(ServiceIndisponibleException e) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(Map.of("erreur", e.getMessage()));
+    }
 }

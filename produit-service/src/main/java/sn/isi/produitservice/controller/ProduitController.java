@@ -3,10 +3,13 @@ package sn.isi.produitservice.controller;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import sn.isi.produitservice.entity.Produit;
 import sn.isi.produitservice.service.ProduitServiceImplementation;
 
+import java.util.Arrays;
 import java.util.List;
 
 @Slf4j
@@ -30,8 +33,24 @@ public class ProduitController {
     }
 
     @GetMapping
-    public List<Produit> getAll() {
-        log.info("GET /produits - liste des produits");
+    public List<Produit> getAll(
+            @RequestHeader(value = "X-Username", required = false) String username,
+            @RequestHeader(value = "X-User-Roles", required = false) String roles) {
+        log.info("GET /produits - liste des produits par user={} (roles={})", username, roles);
         return produitServiceImplementation.findAll();
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(
+            @PathVariable Long id,
+            @RequestHeader(value = "X-User-Roles", required = false) String roles) {
+
+        if (roles == null || !Arrays.asList(roles.split(",")).contains("ADMIN")) {
+            log.warn("DELETE /produits/{} refusé : rôle ADMIN requis", id);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        produitServiceImplementation.delete(id);
+        log.info("DELETE /produits/{} - produit supprimé", id);
+        return ResponseEntity.noContent().build();
     }
 }

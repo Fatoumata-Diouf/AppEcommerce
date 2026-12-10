@@ -25,6 +25,7 @@
         <module>produit-service</module>
         <module>commande-service</module>
         <module>config-server</module>
+        <module>ia-service</module>
     </modules>
 
     <properties>

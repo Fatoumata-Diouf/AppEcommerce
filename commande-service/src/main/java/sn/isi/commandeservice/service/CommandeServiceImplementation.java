@@ -1,18 +1,16 @@
 package sn.isi.commandeservice.service;
 
-import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
-import sn.isi.commandeservice.client.ClientFeignClient;
-import sn.isi.commandeservice.client.ProduitFeignClient;
 import sn.isi.commandeservice.dto.ClientDTO;
 import sn.isi.commandeservice.dto.CommandeDTO;
 import sn.isi.commandeservice.dto.ProduitDTO;
 import sn.isi.commandeservice.entity.Commande;
-import sn.isi.commandeservice.exception.ClientNotFoundException;
 import sn.isi.commandeservice.exception.CommandeNotFoundException;
-import sn.isi.commandeservice.exception.ProduitNotFoundException;
+import sn.isi.commandeservice.gateway.ClientGateway;
+import sn.isi.commandeservice.gateway.ProduitGateway;
 import sn.isi.commandeservice.repository.CommandeRepository;
 
 import java.util.List;
@@ -23,16 +21,16 @@ import java.util.List;
 public class CommandeServiceImplementation implements ICommandeService {
 
     private final CommandeRepository commandeRepository;
-    private final ClientFeignClient clientFeignClient;
-    private final ProduitFeignClient produitFeignClient;
+    private final ClientGateway clientGateway;
+    private final ProduitGateway produitGateway;
 
     @Override
     public Commande save(Commande commande) {
         log.info("Début de création d'une commande : clientId={}, produitId={}, quantite={}",
                 commande.getClientId(), commande.getProduitId(), commande.getQuantite());
 
-        ClientDTO client = fetchClient(commande.getClientId());
-        ProduitDTO produit = fetchProduit(commande.getProduitId());
+        ClientDTO client = clientGateway.getClient(commande.getClientId());
+        ProduitDTO produit = produitGateway.getProduit(commande.getProduitId());
 
         commande.setMontant(produit.getPrix() * commande.getQuantite());
         log.debug("Montant calculé : {} ({} x {})",
@@ -44,8 +42,9 @@ public class CommandeServiceImplementation implements ICommandeService {
     }
 
     @Override
+    @Cacheable(value = "commandes", key = "#id")
     public CommandeDTO findById(Long id) {
-        log.info("Recherche de la commande id={}", id);
+        log.info("lecture en BASE de la commande id={} (appel client + produit)", id);
 
         Commande commande = commandeRepository.findById(id)
                 .orElseThrow(() -> {
@@ -53,8 +52,8 @@ public class CommandeServiceImplementation implements ICommandeService {
                     return new CommandeNotFoundException(id);
                 });
 
-        ClientDTO client = fetchClient(commande.getClientId());
-        ProduitDTO produit = fetchProduit(commande.getProduitId());
+        ClientDTO client = clientGateway.getClient(commande.getClientId());
+        ProduitDTO produit = produitGateway.getProduit(commande.getProduitId());
 
         log.info("Commande id={} reconstituée avec ses informations client et produit", id);
 
@@ -77,26 +76,11 @@ public class CommandeServiceImplementation implements ICommandeService {
         return commandes;
     }
 
-    // Méthodes private
-
-    private ClientDTO fetchClient(Long clientId) {
-        log.debug("Appel au client-service pour clientId={}", clientId);
-        try {
-            return clientFeignClient.getClientById(clientId);
-        } catch (FeignException.NotFound e) {
-            log.warn("Client introuvable dans client-service : clientId={}", clientId);
-            throw new ClientNotFoundException(clientId);
-        }
-
-    }
-
-    private ProduitDTO fetchProduit(Long produitId) {
-        log.debug("Appel au produit-service pour produitId={}", produitId);
-        try {
-            return produitFeignClient.getProduitById(produitId);
-        } catch (FeignException.NotFound e) {
-            log.warn("Produit introuvable dans produit-service : produitId={}", produitId);
-            throw new ProduitNotFoundException(produitId);
-        }
+    @Override
+    public List<Commande> findByClientId(Long clientId) {
+        log.info("Récupération de l'historique des commandes du client id={}", clientId);
+        List<Commande> commandes = commandeRepository.findByClientId(clientId);
+        log.info("{} commande(s) trouvée(s) pour le client id={}", commandes.size(), clientId);
+        return commandes;
     }
 }

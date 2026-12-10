@@ -14,6 +14,7 @@ import sn.isi.iaservice.exception.GlobalExceptionHandler;
 import sn.isi.iaservice.service.AnalyseService;
 import sn.isi.iaservice.service.DescriptionService;
 import sn.isi.iaservice.service.RecommandationService;
+import sn.isi.iaservice.service.ChatService;
 
 import java.util.List;
 
@@ -40,6 +41,9 @@ class IaControllerTest {
 
     @MockitoBean
     private AnalyseService analyseService;
+
+    @MockitoBean
+    private ChatService chatService;
 
     @Test
     void clientExistant_renvoie200() throws Exception {

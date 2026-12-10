@@ -2,6 +2,10 @@ package sn.isi.clientservice.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import sn.isi.clientservice.entity.Client;
 import sn.isi.clientservice.exception.ClientNotFoundException;
@@ -17,11 +21,15 @@ public class ClientServiceImplementation implements IClient {
     private final ClientRepository clientRepository;
 
     @Override
+    @Caching(
+            put   = @CachePut(value = "clients", key = "#result.id"),
+            evict = @CacheEvict(value = "clients-liste", allEntries = true)
+    )
     public Client save(Client client) {
         log.info("Début de l'enregistrement du client : {}", client);
         try {
             Client saved = clientRepository.save(client);
-            log.info("Client enregistré avec succès, id={}", saved.getId());
+            log.info("Client enregistré avec succès, id={} (cache mis à jour)", saved.getId());
             return saved;
         } catch (Exception e) {
             log.error("Erreur lors de l'enregistrement du client : {}", client, e);
@@ -30,8 +38,9 @@ public class ClientServiceImplementation implements IClient {
     }
 
     @Override
+    @Cacheable(value = "clients", key = "#id")
     public Client findById(Long id) {
-        log.info("Recherche du client avec id={}", id);
+        log.info("lecture en BASE du client id={}", id);
         Client client = clientRepository.findById(id)
                 .orElseThrow(() -> {
                     log.warn("Aucun client trouvé avec id={}", id);
@@ -42,8 +51,9 @@ public class ClientServiceImplementation implements IClient {
     }
 
     @Override
+    @Cacheable(value = "clients-liste", key = "'all'")
     public List<Client> findAll() {
-        log.info("Récupération de tous les clients");
+        log.info("lecture en BASE de tous les clients");
         List<Client> clients = clientRepository.findAll();
         log.info("{} client(s) récupéré(s)", clients.size());
         return clients;

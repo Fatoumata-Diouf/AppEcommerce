@@ -35,3 +35,13 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Vault - fichiers sensibles
+vault/vault-keys.txt
+vault/approle/
+vault/secrets/
+.env
+.env.*
+!.env.example
+unseal.ps1
+/keycloak/
