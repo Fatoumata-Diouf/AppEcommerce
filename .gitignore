@@ -36,10 +36,9 @@ build/
 ### VS Code ###
 .vscode/
 
-# Vault - fichiers sensibles
-vault/vault-keys.txt
-vault/approle/
-vault/secrets/
+
+# Vault - tout le dossier
+vault/
 .env
 .env.*
 !.env.example
